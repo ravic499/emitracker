@@ -2,7 +2,10 @@ package com.ravic.emitracker
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -68,6 +71,37 @@ fun EmiApp() {
     var showAdd by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var showPayment by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<List<Account>?>(null) }
+
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                val backup = JSONObject().apply {
+                    put("app", "EMI Tracker")
+                    put("schemaVersion", 1)
+                    put("createdAt", java.time.Instant.now().toString())
+                    put("accounts", encodeAccounts(accounts))
+                }
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(backup.toString(2)) }
+                    ?: error("Could not open the selected file.")
+            }.onSuccess { Toast.makeText(context, "Full backup saved successfully.", Toast.LENGTH_LONG).show() }
+             .onFailure { Toast.makeText(context, "Backup failed: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not read the selected file.")
+                val root = JSONObject(raw)
+                require(root.optInt("schemaVersion", -1) == 1) { "Unsupported or invalid backup file." }
+                val array = root.getJSONArray("accounts")
+                val restored = loadAccounts(array.toString())
+                require(restored.size == array.length()) { "The backup contains invalid customer data." }
+                pendingRestore = restored
+            }.onFailure { Toast.makeText(context, "Restore failed: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
     fun persist(updated: List<Account>) {
         accounts = updated
         prefs.edit().putString("accounts", encodeAccounts(updated).toString()).apply()
@@ -82,6 +116,8 @@ fun EmiApp() {
                 actions = {
                     if (current == null) {
                         IconButton(onClick = { exportCsv(context, accounts) }) { Icon(Icons.Default.Download, "Export CSV") }
+                        TextButton(onClick = { backupLauncher.launch("emi_tracker_backup_${LocalDate.now()}.json") }) { Text("Backup") }
+                        TextButton(onClick = { restoreLauncher.launch(arrayOf("application/json", "text/json", "application/octet-stream")) }) { Text("Restore") }
                         IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add customer") }
                     } else {
                         IconButton(onClick = { showPayment = true }) { Icon(Icons.Default.Add, "Record payment") }
@@ -101,6 +137,22 @@ fun EmiApp() {
     if (showAdd) AddAccountDialog(onDismiss = { showAdd = false }, onSave = { account ->
         persist(accounts + account); showAdd = false
     })
+    if (pendingRestore != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Replace all app data?") },
+            text = { Text("This backup contains ${pendingRestore!!.size} customer accounts. Restoring it will replace every customer account and payment currently stored on this device. This cannot be undone. Create a backup of the current data first if you may need it.") },
+            confirmButton = {
+                Button(onClick = {
+                    persist(pendingRestore!!)
+                    pendingRestore = null
+                    selected = null
+                    Toast.makeText(context, "Backup restored successfully.", Toast.LENGTH_LONG).show()
+                }) { Text("Replace and restore") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } }
+        )
+    }
     if (showPayment && current != null) PaymentDialog(current, onDismiss = { showPayment = false }, onSave = { amount, receiptDate, note ->
         val updated = applyPayment(current, amount, receiptDate, note)
         persist(accounts.map { if (it.id == current.id) updated else it })
