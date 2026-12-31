@@ -41,7 +41,7 @@ private val dateFmt = DateTimeFormatter.ofPattern("dd MMM yyyy")
 data class Installment(val due: String, val amount: Double, val paid: Double = 0.0) {
     val balance get() = (amount - paid).coerceAtLeast(0.0)
 }
-data class Payment(val date: String, val amount: Double, val note: String)
+data class Payment(val date: String, val amount: Double, val note: String, val installmentIndex: Int? = null)
 data class Account(
     val id: String, val name: String, val mobile: String, val address: String,
     val product: String, val purchaseDate: String, val purchase: Double, val down: Double,
@@ -136,7 +136,8 @@ fun EmiApp() {
             Dashboard(Modifier.padding(padding), accounts, onSelect = { selected = it }, onAdd = { showAdd = true }, onExport = { exportCsv(context, accounts) })
         } else {
             AccountDetail(Modifier.padding(padding), current,
-                onPayment = { showPayment = true })
+                onPayment = { showPayment = true },
+                onUpdate = { updated -> persist(accounts.map { if (it.id == updated.id) updated else it }) })
         }
     }
 
@@ -277,7 +278,8 @@ fun StatusPill(text: String) {
 }
 
 @Composable
-fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit) {
+fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit, onUpdate: (Account) -> Unit) {
+    var editingPaymentIndex by remember(account.id) { mutableStateOf<Int?>(null) }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -316,18 +318,44 @@ fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit) {
                         Text("EMI ${index + 1} · ${LocalDate.parse(inst.due).format(dateFmt)}", fontWeight = FontWeight.SemiBold)
                         Text("Paid ${money.format(inst.paid)} · Balance ${money.format(inst.balance)}", style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(money.format(inst.amount), fontWeight = FontWeight.Bold)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(money.format(inst.amount), fontWeight = FontWeight.Bold)
+                        if (inst.balance > .009) {
+                            TextButton(onClick = { onUpdate(markInstallmentPaid(account, index)) }) { Text("Mark paid") }
+                        } else {
+                            Text("PAID", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
         Spacer(Modifier.height(18.dp))
         Text("Payment history", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         if (account.payments.isEmpty()) Text("No payments recorded yet.", Modifier.padding(10.dp), color = MaterialTheme.colorScheme.secondary)
-        account.payments.sortedByDescending { it.date }.forEach {
-            ListItem(headlineContent = { Text(money.format(it.amount), fontWeight = FontWeight.SemiBold) }, supportingContent = { Text("${it.date} · ${it.note}") })
+        account.payments.mapIndexed { index, payment -> index to payment }.sortedByDescending { it.second.date }.forEach { (index, payment) ->
+            ListItem(
+                headlineContent = { Text(money.format(payment.amount), fontWeight = FontWeight.SemiBold) },
+                supportingContent = { Text("${payment.date} · ${payment.note}${payment.installmentIndex?.let { " · EMI ${it + 1}" } ?: ""}") },
+                trailingContent = { TextButton(onClick = { editingPaymentIndex = index }) { Text("Edit") } }
+            )
             HorizontalDivider()
         }
         Spacer(Modifier.height(20.dp))
+    }
+    editingPaymentIndex?.let { index ->
+        val payment = account.payments.getOrNull(index)
+        if (payment != null) EditPaymentDialog(payment,
+            onDismiss = { editingPaymentIndex = null },
+            onSave = { edited ->
+                val changed = account.payments.toMutableList().also { it[index] = edited }
+                onUpdate(rebuildAccountLedger(account.copy(payments = changed)))
+                editingPaymentIndex = null
+            },
+            onDelete = {
+                val changed = account.payments.toMutableList().also { it.removeAt(index) }
+                onUpdate(rebuildAccountLedger(account.copy(payments = changed)))
+                editingPaymentIndex = null
+            })
     }
 }
 
@@ -461,14 +489,69 @@ fun PaymentDialog(account: Account, onDismiss: () -> Unit, onSave: (Double, Stri
     )
 }
 
-fun applyPayment(account: Account, amount: Double, receiptDate: String, note: String): Account {
-    var remaining = amount
-    val updated = account.installments.map { item ->
-        val allocation = minOf(item.balance, remaining)
-        remaining -= allocation
-        item.copy(paid = item.paid + allocation)
+fun applyPayment(account: Account, amount: Double, receiptDate: String, note: String): Account =
+    rebuildAccountLedger(account.copy(payments = account.payments + Payment(receiptDate, amount, note)))
+
+fun markInstallmentPaid(account: Account, installmentIndex: Int): Account {
+    val installment = account.installments.getOrNull(installmentIndex) ?: return account
+    if (installment.balance <= .009) return account
+    val payment = Payment(LocalDate.now().toString(), installment.balance, "Manually marked EMI ${installmentIndex + 1} as paid", installmentIndex)
+    return rebuildAccountLedger(account.copy(payments = account.payments + payment))
+}
+
+fun rebuildAccountLedger(account: Account): Account {
+    val paid = MutableList(account.installments.size) { 0.0 }
+    account.payments.forEach { payment ->
+        var remaining = payment.amount.coerceAtLeast(0.0)
+        val target = payment.installmentIndex
+        if (target != null && target in account.installments.indices) {
+            val capacity = (account.installments[target].amount - paid[target]).coerceAtLeast(0.0)
+            val allocation = minOf(capacity, remaining)
+            paid[target] += allocation
+            remaining -= allocation
+        } else {
+            account.installments.indices.forEach { index ->
+                val capacity = (account.installments[index].amount - paid[index]).coerceAtLeast(0.0)
+                val allocation = minOf(capacity, remaining)
+                paid[index] += allocation
+                remaining -= allocation
+            }
+        }
     }
-    return account.copy(installments = updated, payments = account.payments + Payment(receiptDate, amount, note))
+    return account.copy(installments = account.installments.mapIndexed { index, installment ->
+        installment.copy(paid = paid[index].coerceAtMost(installment.amount))
+    })
+}
+
+@Composable
+fun EditPaymentDialog(payment: Payment, onDismiss: () -> Unit, onSave: (Payment) -> Unit, onDelete: () -> Unit) {
+    var amount by remember(payment) { mutableStateOf(payment.amount.toString()) }
+    var date by remember(payment) { mutableStateOf(payment.date) }
+    var note by remember(payment) { mutableStateOf(payment.note) }
+    val parsedDate = parseUserDate(date)
+    val parsedAmount = amount.toDoubleOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit payment record") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FormField("Amount received (₹)", amount, KeyboardType.Decimal) { amount = it }
+                FormField("Receipt date", date) { date = it }
+                FormField("Note / receipt reference", note) { note = it }
+                Text("Changing or deleting this receipt recalculates the customer's EMI balances.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            }
+        },
+        confirmButton = {
+            Button(enabled = parsedAmount != null && parsedAmount > 0 && parsedDate != null,
+                onClick = { onSave(payment.copy(amount = parsedAmount!!, date = parsedDate!!.toString(), note = note.trim())) }) { Text("Save changes") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 fun exportCsv(context: android.content.Context, accounts: List<Account>) {
@@ -489,7 +572,7 @@ fun encodeAccounts(accounts: List<Account>): JSONArray = JSONArray().apply {
             put("id",a.id); put("accountId",a.accountId); put("name",a.name); put("mobile",a.mobile); put("address",a.address); put("product",a.product)
             put("purchaseDate",a.purchaseDate); put("purchase",a.purchase); put("down",a.down); put("principal",a.principal); put("rate",a.rate); put("months",a.months); put("collectionMan",a.collectionMan)
             put("installments", JSONArray().apply { a.installments.forEach { put(JSONObject().put("due",it.due).put("amount",it.amount).put("paid",it.paid)) } })
-            put("payments", JSONArray().apply { a.payments.forEach { put(JSONObject().put("date",it.date).put("amount",it.amount).put("note",it.note)) } })
+            put("payments", JSONArray().apply { a.payments.forEach { put(JSONObject().put("date",it.date).put("amount",it.amount).put("note",it.note).put("installmentIndex",it.installmentIndex ?: -1)) } })
         })
     }
 }
@@ -516,7 +599,7 @@ fun loadAccounts(raw: String): List<Account> = runCatching {
                     }
                 }.getOrNull() },
                 (0 until payments.length()).mapNotNull { j -> runCatching {
-                    payments.getJSONObject(j).let { Payment(it.optString("date"), it.optDouble("amount", 0.0), it.optString("note")) }
+                    payments.getJSONObject(j).let { Payment(it.optString("date"), it.optDouble("amount", 0.0), it.optString("note"), it.optInt("installmentIndex", -1).takeIf { idx -> idx >= 0 }) }
                 }.getOrNull() },
                 o.optString("collectionMan"), o.optString("accountId")
             )
