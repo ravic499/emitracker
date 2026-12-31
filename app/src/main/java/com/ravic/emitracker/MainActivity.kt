@@ -46,7 +46,7 @@ data class Account(
     val id: String, val name: String, val mobile: String, val address: String,
     val product: String, val purchaseDate: String, val purchase: Double, val down: Double,
     val principal: Double, val rate: Double, val months: Int,
-    val installments: List<Installment>, val payments: List<Payment> = emptyList(), val collectionMan: String = ""
+    val installments: List<Installment>, val payments: List<Payment> = emptyList(), val collectionMan: String = "", val accountId: String = ""
 ) {
     val totalDue get() = installments.sumOf { it.amount }
     val totalPaid get() = payments.sumOf { it.amount }
@@ -194,7 +194,7 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
     var selectedStatuses by remember { mutableStateOf(setOf("PAID", "ACTIVE", "OVERDUE")) }
     val filteredAccounts = accounts.filter { a ->
         val q = search.trim()
-        a.status in selectedStatuses && (q.isBlank() || listOf(a.name, a.id, a.id.takeLast(8), a.address, a.collectionMan).any { it.contains(q, ignoreCase = true) })
+        a.status in selectedStatuses && (q.isBlank() || listOf(a.name, a.accountId, a.id, a.id.takeLast(8), a.address, a.collectionMan).any { it.contains(q, ignoreCase = true) })
     }
     Column(modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -239,7 +239,7 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(account.name, fontWeight = FontWeight.Bold)
-                                    Text("A/c ${account.id.takeLast(6)} · ${account.mobile}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Text("Showroom ID: ${account.accountId.ifBlank { "Not set" }} · ${account.mobile}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 }
                                 StatusPill(account.status)
                             }
@@ -282,7 +282,8 @@ fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(account.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Account ${account.id.takeLast(8)} · ${account.mobile}", color = MaterialTheme.colorScheme.secondary)
+                Text("Showroom Account ID: ${account.accountId.ifBlank { "Not set" }}", color = MaterialTheme.colorScheme.secondary)
+                Text("App reference: ${account.id.takeLast(8)} · ${account.mobile}", color = MaterialTheme.colorScheme.secondary)
             }
             StatusPill(if (account.overdue > 0) "OVERDUE" else if (account.outstanding <= .009) "PAID" else "ACTIVE")
         }
@@ -292,6 +293,7 @@ fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Text("Account summary", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        DetailRow("Showroom account ID", account.accountId.ifBlank { "Not set" })
         DetailRow("Product", account.product)
         if (account.address.isNotBlank()) DetailRow("Customer address", account.address)
         if (account.collectionMan.isNotBlank()) DetailRow("Collection staff", account.collectionMan)
@@ -340,6 +342,7 @@ fun DetailRow(label: String, value: String) {
 @Composable
 fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
     var name by remember { mutableStateOf("") }
+    var accountId by remember { mutableStateOf("") }
     var mobile by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var collectionMan by remember { mutableStateOf("") }
@@ -358,6 +361,7 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FormField("Customer / account name", name) { name = it }
+                FormField("Showroom Account ID (optional)", accountId) { accountId = it }
                 FormField("Mobile number", mobile, KeyboardType.Phone) { mobile = it }
                 FormField("Customer address", address) { address = it }
                 FormField("Collection staff name", collectionMan) { collectionMan = it }
@@ -389,7 +393,7 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
                 val day = minOf(start.dayOfMonth, ym.lengthOfMonth())
                 Installment(ym.atDay(day).toString(), if (i == n) p + monthlyInterest*n - emi*(n-1) else emi)
             }
-            onSave(Account(java.util.UUID.randomUUID().toString(), name.trim(), mobile.trim(), address.trim(), product.trim(), start.toString(), purchase.toDouble(), down.toDoubleOrNull() ?: 0.0, p, rate.toDouble(), n, schedule, collectionMan = collectionMan.trim()))
+            onSave(Account(java.util.UUID.randomUUID().toString(), name.trim(), mobile.trim(), address.trim(), product.trim(), start.toString(), purchase.toDouble(), down.toDoubleOrNull() ?: 0.0, p, rate.toDouble(), n, schedule, collectionMan = collectionMan.trim(), accountId = accountId.trim()))
         }) { Text("Create account") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -398,6 +402,7 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
 @Composable
 fun EditAccountDialog(account: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit) {
     var name by remember(account.id) { mutableStateOf(account.name) }
+    var accountId by remember(account.id) { mutableStateOf(account.accountId) }
     var mobile by remember(account.id) { mutableStateOf(account.mobile) }
     var address by remember(account.id) { mutableStateOf(account.address) }
     var product by remember(account.id) { mutableStateOf(account.product) }
@@ -409,6 +414,7 @@ fun EditAccountDialog(account: Account, onDismiss: () -> Unit, onSave: (Account)
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FormField("Customer / account name", name) { name = it }
+                FormField("Showroom Account ID (optional)", accountId) { accountId = it }
                 FormField("Mobile number", mobile, KeyboardType.Phone) { mobile = it }
                 FormField("Customer address", address) { address = it }
                 FormField("Purchased product", product) { product = it }
@@ -416,7 +422,7 @@ fun EditAccountDialog(account: Account, onDismiss: () -> Unit, onSave: (Account)
                 Text("Purchase amount, EMI terms and payment history are kept unchanged to protect the existing account ledger.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             }
         },
-        confirmButton = { Button(enabled = valid, onClick = { onSave(account.copy(name = name.trim(), mobile = mobile.trim(), address = address.trim(), product = product.trim(), collectionMan = collectionMan.trim())) }) { Text("Save changes") } },
+        confirmButton = { Button(enabled = valid, onClick = { onSave(account.copy(name = name.trim(), accountId = accountId.trim(), mobile = mobile.trim(), address = address.trim(), product = product.trim(), collectionMan = collectionMan.trim())) }) { Text("Save changes") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
@@ -466,9 +472,9 @@ fun applyPayment(account: Account, amount: Double, receiptDate: String, note: St
 }
 
 fun exportCsv(context: android.content.Context, accounts: List<Account>) {
-    val rows = mutableListOf("Account ID,Name,Mobile,Address,Collection Staff,Product,Purchase Date,Purchase Amount,Down Payment,Principal,Total Payable,Collected,Outstanding,Overdue")
+    val rows = mutableListOf("Showroom Account ID,App Internal ID,Name,Mobile,Address,Collection Staff,Product,Purchase Date,Purchase Amount,Down Payment,Principal,Total Payable,Collected,Outstanding,Overdue")
     accounts.forEach { a ->
-        rows.add(listOf(a.id,a.name,a.mobile,a.address,a.collectionMan,a.product,a.purchaseDate,a.purchase,a.down,a.principal,a.totalDue,a.totalPaid,a.outstanding,a.overdue).joinToString(",") { "\"${it.toString().replace("\"", "\"\"")}\"" })
+        rows.add(listOf(a.accountId,a.id,a.name,a.mobile,a.address,a.collectionMan,a.product,a.purchaseDate,a.purchase,a.down,a.principal,a.totalDue,a.totalPaid,a.outstanding,a.overdue).joinToString(",") { "\"${it.toString().replace("\"", "\"\"")}\"" })
     }
     val file = java.io.File(context.cacheDir, "emi_accounts.csv")
     file.writeText(rows.joinToString("\n"))
@@ -480,7 +486,7 @@ fun exportCsv(context: android.content.Context, accounts: List<Account>) {
 fun encodeAccounts(accounts: List<Account>): JSONArray = JSONArray().apply {
     accounts.forEach { a ->
         put(JSONObject().apply {
-            put("id",a.id); put("name",a.name); put("mobile",a.mobile); put("address",a.address); put("product",a.product)
+            put("id",a.id); put("accountId",a.accountId); put("name",a.name); put("mobile",a.mobile); put("address",a.address); put("product",a.product)
             put("purchaseDate",a.purchaseDate); put("purchase",a.purchase); put("down",a.down); put("principal",a.principal); put("rate",a.rate); put("months",a.months); put("collectionMan",a.collectionMan)
             put("installments", JSONArray().apply { a.installments.forEach { put(JSONObject().put("due",it.due).put("amount",it.amount).put("paid",it.paid)) } })
             put("payments", JSONArray().apply { a.payments.forEach { put(JSONObject().put("date",it.date).put("amount",it.amount).put("note",it.note)) } })
@@ -512,7 +518,7 @@ fun loadAccounts(raw: String): List<Account> = runCatching {
                 (0 until payments.length()).mapNotNull { j -> runCatching {
                     payments.getJSONObject(j).let { Payment(it.optString("date"), it.optDouble("amount", 0.0), it.optString("note")) }
                 }.getOrNull() },
-                o.optString("collectionMan")
+                o.optString("collectionMan"), o.optString("accountId")
             )
         }.getOrNull()
     }
