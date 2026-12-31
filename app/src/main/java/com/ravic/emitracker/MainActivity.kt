@@ -43,7 +43,7 @@ data class Account(
     val id: String, val name: String, val mobile: String, val address: String,
     val product: String, val purchaseDate: String, val purchase: Double, val down: Double,
     val principal: Double, val rate: Double, val months: Int,
-    val installments: List<Installment>, val payments: List<Payment> = emptyList()
+    val installments: List<Installment>, val payments: List<Payment> = emptyList(), val collectionMan: String = ""
 ) {
     val totalDue get() = installments.sumOf { it.amount }
     val totalPaid get() = payments.sumOf { it.amount }
@@ -114,6 +114,11 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
     val outstanding = accounts.sumOf { it.outstanding }
     val overdue = accounts.sumOf { it.overdue }
     val upcoming = accounts.sumOf { a -> a.installments.filter { it.balance > .009 && !LocalDate.parse(it.due).isBefore(LocalDate.now()) }.sumOf { it.balance } }
+    var search by remember { mutableStateOf("") }
+    val filteredAccounts = accounts.filter { a ->
+        val q = search.trim()
+        q.isBlank() || listOf(a.name, a.id, a.id.takeLast(8), a.address, a.collectionMan).any { it.contains(q, ignoreCase = true) }
+    }
     Column(modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard("Outstanding", money.format(outstanding), Modifier.weight(1f))
@@ -128,6 +133,8 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
             Text("${accounts.size} accounts", color = MaterialTheme.colorScheme.secondary)
         }
         Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search name, account ID, address or collection staff") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(8.dp))
         if (accounts.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -138,8 +145,9 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
                 }
             }
         } else {
+            if (filteredAccounts.isEmpty()) Text("No matching customer accounts.", color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(accounts, key = { it.id }) { account ->
+                items(filteredAccounts, key = { it.id }) { account ->
                     Card(Modifier.fillMaxWidth().clickable { onSelect(account.id) }, shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,6 +157,8 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
                                 }
                                 StatusPill(if (account.overdue > 0) "OVERDUE" else if (account.outstanding <= .009) "PAID" else "ACTIVE")
                             }
+                            if (account.address.isNotBlank()) Text("Address: ${account.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            if (account.collectionMan.isNotBlank()) Text("Collection staff: ${account.collectionMan}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             Spacer(Modifier.height(8.dp))
                             Row {
                                 Column(Modifier.weight(1f)) { Text("Outstanding", style = MaterialTheme.typography.labelSmall); Text(money.format(account.outstanding), fontWeight = FontWeight.SemiBold) }
@@ -197,6 +207,8 @@ fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         Text("Account summary", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         DetailRow("Product", account.product)
+        if (account.address.isNotBlank()) DetailRow("Customer address", account.address)
+        if (account.collectionMan.isNotBlank()) DetailRow("Collection staff", account.collectionMan)
         DetailRow("Purchase date", account.purchaseDate)
         DetailRow("Purchase amount", money.format(account.purchase))
         DetailRow("Down payment", money.format(account.down))
@@ -244,6 +256,7 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
     var name by remember { mutableStateOf("") }
     var mobile by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
+    var collectionMan by remember { mutableStateOf("") }
     var product by remember { mutableStateOf("") }
     var purchaseDate by remember { mutableStateOf(LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))) }
     var purchase by remember { mutableStateOf("") }
@@ -260,7 +273,8 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FormField("Customer / account name", name) { name = it }
                 FormField("Mobile number", mobile, KeyboardType.Phone) { mobile = it }
-                FormField("Address", address) { address = it }
+                FormField("Customer address", address) { address = it }
+                FormField("Collection staff name", collectionMan) { collectionMan = it }
                 FormField("Purchased product", product) { product = it }
                 FormField("Purchase date (DD-MM-YYYY)", purchaseDate) { purchaseDate = it }
                 Text("The first EMI will be due in the month immediately after the purchase date.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
@@ -289,13 +303,12 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
                 val day = minOf(start.dayOfMonth, ym.lengthOfMonth())
                 Installment(ym.atDay(day).toString(), if (i == n) p + monthlyInterest*n - emi*(n-1) else emi)
             }
-            onSave(Account(java.util.UUID.randomUUID().toString(), name.trim(), mobile.trim(), address.trim(), product.trim(), start.toString(), purchase.toDouble(), down.toDoubleOrNull() ?: 0.0, p, rate.toDouble(), n, schedule))
+            onSave(Account(java.util.UUID.randomUUID().toString(), name.trim(), mobile.trim(), address.trim(), product.trim(), start.toString(), purchase.toDouble(), down.toDoubleOrNull() ?: 0.0, p, rate.toDouble(), n, schedule, collectionMan = collectionMan.trim()))
         }) { Text("Create account") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
-@Composable
 fun parseUserDate(value: String): LocalDate? {
     val formats = listOf(DateTimeFormatter.ISO_LOCAL_DATE, DateTimeFormatter.ofPattern("dd-MM-yyyy"), DateTimeFormatter.ofPattern("dd/MM/yyyy"), DateTimeFormatter.ofPattern("d-M-yyyy"), DateTimeFormatter.ofPattern("d/M/yyyy"))
     return formats.firstNotNullOfOrNull { formatter -> runCatching { LocalDate.parse(value.trim(), formatter) }.getOrNull() }
@@ -341,9 +354,9 @@ fun applyPayment(account: Account, amount: Double, receiptDate: String, note: St
 }
 
 fun exportCsv(context: android.content.Context, accounts: List<Account>) {
-    val rows = mutableListOf("Account ID,Name,Mobile,Product,Purchase Date,Purchase Amount,Down Payment,Principal,Total Payable,Collected,Outstanding,Overdue")
+    val rows = mutableListOf("Account ID,Name,Mobile,Address,Collection Staff,Product,Purchase Date,Purchase Amount,Down Payment,Principal,Total Payable,Collected,Outstanding,Overdue")
     accounts.forEach { a ->
-        rows.add(listOf(a.id,a.name,a.mobile,a.product,a.purchaseDate,a.purchase,a.down,a.principal,a.totalDue,a.totalPaid,a.outstanding,a.overdue).joinToString(",") { "\"${it.toString().replace("\"", "\"\"")}\"" })
+        rows.add(listOf(a.id,a.name,a.mobile,a.address,a.collectionMan,a.product,a.purchaseDate,a.purchase,a.down,a.principal,a.totalDue,a.totalPaid,a.outstanding,a.overdue).joinToString(",") { "\"${it.toString().replace("\"", "\"\"")}\"" })
     }
     val file = java.io.File(context.cacheDir, "emi_accounts.csv")
     file.writeText(rows.joinToString("\n"))
@@ -356,7 +369,7 @@ fun encodeAccounts(accounts: List<Account>): JSONArray = JSONArray().apply {
     accounts.forEach { a ->
         put(JSONObject().apply {
             put("id",a.id); put("name",a.name); put("mobile",a.mobile); put("address",a.address); put("product",a.product)
-            put("purchaseDate",a.purchaseDate); put("purchase",a.purchase); put("down",a.down); put("principal",a.principal); put("rate",a.rate); put("months",a.months)
+            put("purchaseDate",a.purchaseDate); put("purchase",a.purchase); put("down",a.down); put("principal",a.principal); put("rate",a.rate); put("months",a.months); put("collectionMan",a.collectionMan)
             put("installments", JSONArray().apply { a.installments.forEach { put(JSONObject().put("due",it.due).put("amount",it.amount).put("paid",it.paid)) } })
             put("payments", JSONArray().apply { a.payments.forEach { put(JSONObject().put("date",it.date).put("amount",it.amount).put("note",it.note)) } })
         })
@@ -371,6 +384,7 @@ fun loadAccounts(raw: String): List<Account> = runCatching {
         val payments = o.getJSONArray("payments")
         Account(o.getString("id"),o.getString("name"),o.optString("mobile"),o.optString("address"),o.optString("product"),o.getString("purchaseDate"),o.getDouble("purchase"),o.getDouble("down"),o.getDouble("principal"),o.getDouble("rate"),o.getInt("months"),
             (0 until inst.length()).map { j -> inst.getJSONObject(j).let { Installment(it.getString("due"),it.getDouble("amount"),it.getDouble("paid")) } },
-            (0 until payments.length()).map { j -> payments.getJSONObject(j).let { Payment(it.getString("date"),it.getDouble("amount"),it.optString("note")) } })
+            (0 until payments.length()).map { j -> payments.getJSONObject(j).let { Payment(it.getString("date"),it.getDouble("amount"),it.optString("note")) } },
+            o.optString("collectionMan"))
     }
 }.getOrDefault(emptyList())
