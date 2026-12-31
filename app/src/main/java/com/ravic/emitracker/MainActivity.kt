@@ -61,7 +61,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmiApp() {
