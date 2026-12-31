@@ -101,8 +101,8 @@ fun EmiApp() {
     if (showAdd) AddAccountDialog(onDismiss = { showAdd = false }, onSave = { account ->
         persist(accounts + account); showAdd = false
     })
-    if (showPayment && current != null) PaymentDialog(current, onDismiss = { showPayment = false }, onSave = { amount, note ->
-        val updated = applyPayment(current, amount, note)
+    if (showPayment && current != null) PaymentDialog(current, onDismiss = { showPayment = false }, onSave = { amount, receiptDate, note ->
+        val updated = applyPayment(current, amount, receiptDate, note)
         persist(accounts.map { if (it.id == current.id) updated else it })
         showPayment = false
     })
@@ -245,13 +245,14 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
     var mobile by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var product by remember { mutableStateOf("") }
-    var purchaseDate by remember { mutableStateOf(LocalDate.now().format(DateTimeFormatter.ISO_DATE)) }
+    var purchaseDate by remember { mutableStateOf(LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))) }
     var purchase by remember { mutableStateOf("") }
     var down by remember { mutableStateOf("0") }
     var rate by remember { mutableStateOf("2") }
     var months by remember { mutableStateOf("10") }
     val principal = (purchase.toDoubleOrNull() ?: 0.0) - (down.toDoubleOrNull() ?: 0.0)
-    val valid = name.isNotBlank() && product.isNotBlank() && mobile.isNotBlank() && purchase.toDoubleOrNull() != null && principal > 0 && (months.toIntOrNull() ?: 0) in 1..60 && (rate.toDoubleOrNull() ?: -1.0) >= 0
+    val parsedPurchaseDate = parseUserDate(purchaseDate)
+    val valid = name.isNotBlank() && product.isNotBlank() && mobile.isNotBlank() && parsedPurchaseDate != null && purchase.toDoubleOrNull() != null && principal > 0 && (months.toIntOrNull() ?: 0) in 1..60 && (rate.toDoubleOrNull() ?: -1.0) >= 0
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New customer account") },
@@ -261,7 +262,8 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
                 FormField("Mobile number", mobile, KeyboardType.Phone) { mobile = it }
                 FormField("Address", address) { address = it }
                 FormField("Purchased product", product) { product = it }
-                FormField("Purchase date (YYYY-MM-DD)", purchaseDate) { purchaseDate = it }
+                FormField("Purchase date (DD-MM-YYYY)", purchaseDate) { purchaseDate = it }
+                Text("The first EMI will be due in the month immediately after the purchase date.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                 FormField("Purchase amount (₹)", purchase, KeyboardType.Decimal) { purchase = it }
                 FormField("Down payment (₹)", down, KeyboardType.Decimal) { down = it }
                 FormField("Monthly flat interest (%)", rate, KeyboardType.Decimal) { rate = it }
@@ -281,7 +283,7 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
             val n = months.toInt()
             val monthlyInterest = p * rate.toDouble() / 100.0
             val emi = (p + monthlyInterest * n) / n
-            val start = runCatching { LocalDate.parse(purchaseDate) }.getOrElse { LocalDate.now() }
+            val start = parsedPurchaseDate!!
             val schedule = (1..n).map { i ->
                 val ym = YearMonth.from(start).plusMonths(i.toLong())
                 val day = minOf(start.dayOfMonth, ym.lengthOfMonth())
@@ -294,15 +296,23 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
 }
 
 @Composable
+fun parseUserDate(value: String): LocalDate? {
+    val formats = listOf(DateTimeFormatter.ISO_LOCAL_DATE, DateTimeFormatter.ofPattern("dd-MM-yyyy"), DateTimeFormatter.ofPattern("dd/MM/yyyy"), DateTimeFormatter.ofPattern("d-M-yyyy"), DateTimeFormatter.ofPattern("d/M/yyyy"))
+    return formats.firstNotNullOfOrNull { formatter -> runCatching { LocalDate.parse(value.trim(), formatter) }.getOrNull() }
+}
+
+@Composable
 fun FormField(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onValue: (String) -> Unit) {
     OutlinedTextField(value, onValue, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboard))
 }
 
 @Composable
-fun PaymentDialog(account: Account, onDismiss: () -> Unit, onSave: (Double, String) -> Unit) {
+fun PaymentDialog(account: Account, onDismiss: () -> Unit, onSave: (Double, String, String) -> Unit) {
     var amount by remember { mutableStateOf("") }
+    var receiptDate by remember { mutableStateOf(LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))) }
     var note by remember { mutableStateOf("Collection") }
     val value = amount.toDoubleOrNull()
+    val parsedReceiptDate = parseUserDate(receiptDate)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Record payment") },
@@ -310,23 +320,24 @@ fun PaymentDialog(account: Account, onDismiss: () -> Unit, onSave: (Double, Stri
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Outstanding: ${money.format(account.outstanding)}")
                 FormField("Amount received (₹)", amount, KeyboardType.Decimal) { amount = it }
+                FormField("Receipt date (DD-MM-YYYY)", receiptDate) { receiptDate = it }
                 FormField("Note / receipt reference", note) { note = it }
                 Text("Payment is allocated to the oldest unpaid EMI first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             }
         },
-        confirmButton = { Button(enabled = value != null && value > 0 && value <= account.outstanding + .009, onClick = { onSave(value!!, note) }) { Text("Save payment") } },
+        confirmButton = { Button(enabled = value != null && value > 0 && value <= account.outstanding + .009 && parsedReceiptDate != null, onClick = { onSave(value!!, parsedReceiptDate!!.toString(), note) }) { Text("Save payment") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
-fun applyPayment(account: Account, amount: Double, note: String): Account {
+fun applyPayment(account: Account, amount: Double, receiptDate: String, note: String): Account {
     var remaining = amount
     val updated = account.installments.map { item ->
         val allocation = minOf(item.balance, remaining)
         remaining -= allocation
         item.copy(paid = item.paid + allocation)
     }
-    return account.copy(installments = updated, payments = account.payments + Payment(LocalDate.now().toString(), amount, note))
+    return account.copy(installments = updated, payments = account.payments + Payment(receiptDate, amount, note))
 }
 
 fun exportCsv(context: android.content.Context, accounts: List<Account>) {
