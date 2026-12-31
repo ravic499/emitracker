@@ -71,6 +71,8 @@ fun EmiApp() {
     var showAdd by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var showPayment by remember { mutableStateOf(false) }
+    var showEdit by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<List<Account>?>(null) }
 
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -120,6 +122,8 @@ fun EmiApp() {
                         TextButton(onClick = { restoreLauncher.launch(arrayOf("application/json", "text/json", "application/octet-stream")) }) { Text("Restore") }
                         IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add customer") }
                     } else {
+                        TextButton(onClick = { showEdit = true }) { Text("Edit") }
+                        TextButton(onClick = { confirmDelete = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
                         IconButton(onClick = { showPayment = true }) { Icon(Icons.Default.Add, "Record payment") }
                     }
                 }
@@ -137,6 +141,24 @@ fun EmiApp() {
     if (showAdd) AddAccountDialog(onDismiss = { showAdd = false }, onSave = { account ->
         persist(accounts + account); showAdd = false
     })
+    if (showEdit && current != null) EditAccountDialog(current, onDismiss = { showEdit = false }, onSave = { edited ->
+        persist(accounts.map { if (it.id == edited.id) edited else it })
+        showEdit = false
+    })
+    if (confirmDelete && current != null) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete customer account?") },
+        text = { Text("This permanently deletes ${current.name}'s account, EMI schedule and all ${current.payments.size} payment records from this device. Export a CSV or create a JSON backup first if you may need these records.") },
+        confirmButton = {
+            Button(onClick = {
+                persist(accounts.filterNot { it.id == current.id })
+                selected = null
+                confirmDelete = false
+                Toast.makeText(context, "Customer account deleted.", Toast.LENGTH_LONG).show()
+            }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete permanently") }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+    )
     if (pendingRestore != null) {
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
@@ -357,6 +379,32 @@ fun AddAccountDialog(onDismiss: () -> Unit, onSave: (Account) -> Unit) {
             }
             onSave(Account(java.util.UUID.randomUUID().toString(), name.trim(), mobile.trim(), address.trim(), product.trim(), start.toString(), purchase.toDouble(), down.toDoubleOrNull() ?: 0.0, p, rate.toDouble(), n, schedule, collectionMan = collectionMan.trim()))
         }) { Text("Create account") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun EditAccountDialog(account: Account, onDismiss: () -> Unit, onSave: (Account) -> Unit) {
+    var name by remember(account.id) { mutableStateOf(account.name) }
+    var mobile by remember(account.id) { mutableStateOf(account.mobile) }
+    var address by remember(account.id) { mutableStateOf(account.address) }
+    var product by remember(account.id) { mutableStateOf(account.product) }
+    var collectionMan by remember(account.id) { mutableStateOf(account.collectionMan) }
+    val valid = name.isNotBlank() && mobile.isNotBlank() && product.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit customer details") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FormField("Customer / account name", name) { name = it }
+                FormField("Mobile number", mobile, KeyboardType.Phone) { mobile = it }
+                FormField("Customer address", address) { address = it }
+                FormField("Purchased product", product) { product = it }
+                FormField("Collection staff name", collectionMan) { collectionMan = it }
+                Text("Purchase amount, EMI terms and payment history are kept unchanged to protect the existing account ledger.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            }
+        },
+        confirmButton = { Button(enabled = valid, onClick = { onSave(account.copy(name = name.trim(), mobile = mobile.trim(), address = address.trim(), product = product.trim(), collectionMan = collectionMan.trim())) }) { Text("Save changes") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
