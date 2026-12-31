@@ -1,7 +1,6 @@
 package com.ravic.emitracker
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Message
 import androidx.compose.material3.*
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
@@ -96,8 +94,7 @@ fun EmiApp() {
             Dashboard(Modifier.padding(padding), accounts, onSelect = { selected = it }, onAdd = { showAdd = true }, onExport = { exportCsv(context, accounts) })
         } else {
             AccountDetail(Modifier.padding(padding), current,
-                onPayment = { showPayment = true },
-                onWhatsApp = { sendReminder(context, current) })
+                onPayment = { showPayment = true })
         }
     }
 
@@ -184,7 +181,7 @@ fun StatusPill(text: String) {
 }
 
 @Composable
-fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit, onWhatsApp: () -> Unit) {
+fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -194,9 +191,8 @@ fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit, o
             StatusPill(if (account.overdue > 0) "OVERDUE" else if (account.outstanding <= .009) "PAID" else "ACTIVE")
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onPayment, modifier = Modifier.weight(1f), enabled = account.outstanding > .009) { Icon(Icons.Default.Add, null); Text(" Payment") }
-            OutlinedButton(onClick = onWhatsApp, modifier = Modifier.weight(1f), enabled = account.mobile.isNotBlank()) { Icon(Icons.Default.Message, null); Text(" WhatsApp") }
+        Button(onClick = onPayment, modifier = Modifier.fillMaxWidth(), enabled = account.outstanding > .009) {
+            Icon(Icons.Default.Add, null); Text(" Record payment")
         }
         Spacer(Modifier.height(14.dp))
         Text("Account summary", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -331,15 +327,6 @@ fun applyPayment(account: Account, amount: Double, note: String): Account {
         item.copy(paid = item.paid + allocation)
     }
     return account.copy(installments = updated, payments = account.payments + Payment(LocalDate.now().toString(), amount, note))
-}
-
-fun sendReminder(context: android.content.Context, account: Account) {
-    val next = account.nextDue
-    val msg = if (next == null) "Hello ${account.name}, your EMI account is fully paid. Thank you." else
-        "Hello ${account.name}, your appliance EMI payment reminder. Outstanding: ${money.format(account.outstanding)}. Overdue: ${money.format(account.overdue)}. Next unpaid instalment due ${next.due}: ${money.format(next.balance)}. Please contact the showroom. Thank you."
-    val digits = account.mobile.filter { it.isDigit() }
-    val url = "https://wa.me/${if (digits.length == 10) "91" else ""}$digits?text=${Uri.encode(msg)}"
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 }
 
 fun exportCsv(context: android.content.Context, accounts: List<Account>) {
