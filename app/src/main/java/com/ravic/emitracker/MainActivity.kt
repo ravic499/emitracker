@@ -51,7 +51,8 @@ data class Account(
     val totalDue get() = installments.sumOf { it.amount }
     val totalPaid get() = payments.sumOf { it.amount }
     val outstanding get() = installments.sumOf { it.balance }
-    val overdue get() = installments.filter { it.balance > .009 && LocalDate.parse(it.due).isBefore(LocalDate.now()) }.sumOf { it.balance }
+    val overdue get() = installments.filter { it.balance > .009 && (runCatching { LocalDate.parse(it.due) }.getOrNull()?.isBefore(LocalDate.now()) == true) }.sumOf { it.balance }
+    val status get() = if (outstanding <= .009) "PAID" else if (overdue > .009) "OVERDUE" else "ACTIVE"
     val nextDue get() = installments.firstOrNull { it.balance > .009 }
 }
 
@@ -96,8 +97,9 @@ fun EmiApp() {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     ?: error("Could not read the selected file.")
                 val root = JSONObject(raw)
-                require(root.optInt("schemaVersion", -1) == 1) { "Unsupported or invalid backup file." }
-                val array = root.getJSONArray("accounts")
+                val backupVersion = root.optInt("schemaVersion", 1)
+                require(backupVersion >= 1) { "Unsupported or invalid backup file." }
+                val array = root.optJSONArray("accounts") ?: JSONArray()
                 val restored = loadAccounts(array.toString())
                 require(restored.size == array.length()) { "The backup contains invalid customer data." }
                 pendingRestore = restored
@@ -187,11 +189,12 @@ fun EmiApp() {
 fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) -> Unit, onAdd: () -> Unit, onExport: () -> Unit) {
     val outstanding = accounts.sumOf { it.outstanding }
     val overdue = accounts.sumOf { it.overdue }
-    val upcoming = accounts.sumOf { a -> a.installments.filter { it.balance > .009 && !LocalDate.parse(it.due).isBefore(LocalDate.now()) }.sumOf { it.balance } }
+    val upcoming = accounts.sumOf { a -> a.installments.filter { it.balance > .009 && (runCatching { LocalDate.parse(it.due) }.getOrNull()?.isBefore(LocalDate.now()) == false) }.sumOf { it.balance } }
     var search by remember { mutableStateOf("") }
+    var selectedStatuses by remember { mutableStateOf(setOf("PAID", "ACTIVE", "OVERDUE")) }
     val filteredAccounts = accounts.filter { a ->
         val q = search.trim()
-        q.isBlank() || listOf(a.name, a.id, a.id.takeLast(8), a.address, a.collectionMan).any { it.contains(q, ignoreCase = true) }
+        a.status in selectedStatuses && (q.isBlank() || listOf(a.name, a.id, a.id.takeLast(8), a.address, a.collectionMan).any { it.contains(q, ignoreCase = true) })
     }
     Column(modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -208,6 +211,15 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
         }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search name, account ID, address or collection staff") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(8.dp))
+        Text("Filter by EMI status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = selectedStatuses.size == 3, onClick = { selectedStatuses = if (selectedStatuses.size == 3) emptySet() else setOf("PAID", "ACTIVE", "OVERDUE") }, label = { Text("All") })
+            FilterChip(selected = "PAID" in selectedStatuses, onClick = { selectedStatuses = if ("PAID" in selectedStatuses) selectedStatuses - "PAID" else selectedStatuses + "PAID" }, label = { Text("Paid") })
+            FilterChip(selected = "ACTIVE" in selectedStatuses, onClick = { selectedStatuses = if ("ACTIVE" in selectedStatuses) selectedStatuses - "ACTIVE" else selectedStatuses + "ACTIVE" }, label = { Text("Active") })
+            FilterChip(selected = "OVERDUE" in selectedStatuses, onClick = { selectedStatuses = if ("OVERDUE" in selectedStatuses) selectedStatuses - "OVERDUE" else selectedStatuses + "OVERDUE" }, label = { Text("Overdue") })
+        }
+        Text("${filteredAccounts.size} of ${accounts.size} accounts shown", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(8.dp))
         if (accounts.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -229,7 +241,7 @@ fun Dashboard(modifier: Modifier, accounts: List<Account>, onSelect: (String) ->
                                     Text(account.name, fontWeight = FontWeight.Bold)
                                     Text("A/c ${account.id.takeLast(6)} · ${account.mobile}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 }
-                                StatusPill(if (account.overdue > 0) "OVERDUE" else if (account.outstanding <= .009) "PAID" else "ACTIVE")
+                                StatusPill(account.status)
                             }
                             if (account.address.isNotBlank()) Text("Address: ${account.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             if (account.collectionMan.isNotBlank()) Text("Collection staff: ${account.collectionMan}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
@@ -478,13 +490,30 @@ fun encodeAccounts(accounts: List<Account>): JSONArray = JSONArray().apply {
 
 fun loadAccounts(raw: String): List<Account> = runCatching {
     val array = JSONArray(raw)
-    (0 until array.length()).map { i ->
-        val o = array.getJSONObject(i)
-        val inst = o.getJSONArray("installments")
-        val payments = o.getJSONArray("payments")
-        Account(o.getString("id"),o.getString("name"),o.optString("mobile"),o.optString("address"),o.optString("product"),o.getString("purchaseDate"),o.getDouble("purchase"),o.getDouble("down"),o.getDouble("principal"),o.getDouble("rate"),o.getInt("months"),
-            (0 until inst.length()).map { j -> inst.getJSONObject(j).let { Installment(it.getString("due"),it.getDouble("amount"),it.getDouble("paid")) } },
-            (0 until payments.length()).map { j -> payments.getJSONObject(j).let { Payment(it.getString("date"),it.getDouble("amount"),it.optString("note")) } },
-            o.optString("collectionMan"))
+    (0 until array.length()).mapNotNull { i ->
+        runCatching {
+            val o = array.getJSONObject(i)
+            val purchaseDate = o.optString("purchaseDate").takeIf { it.isNotBlank() } ?: LocalDate.now().toString()
+            val inst = o.optJSONArray("installments") ?: JSONArray()
+            val payments = o.optJSONArray("payments") ?: JSONArray()
+            val purchase = o.optDouble("purchase", 0.0)
+            val down = o.optDouble("down", 0.0)
+            Account(
+                o.optString("id").takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
+                o.optString("name").ifBlank { "Unnamed customer" },
+                o.optString("mobile"), o.optString("address"), o.optString("product"), purchaseDate,
+                purchase, down, o.optDouble("principal", (purchase - down).coerceAtLeast(0.0)),
+                o.optDouble("rate", 2.0), o.optInt("months", inst.length().takeIf { it > 0 } ?: 10),
+                (0 until inst.length()).mapNotNull { j -> runCatching {
+                    inst.getJSONObject(j).let {
+                        Installment(it.optString("due").ifBlank { purchaseDate }, it.optDouble("amount", 0.0), it.optDouble("paid", 0.0))
+                    }
+                }.getOrNull() },
+                (0 until payments.length()).mapNotNull { j -> runCatching {
+                    payments.getJSONObject(j).let { Payment(it.optString("date"), it.optDouble("amount", 0.0), it.optString("note")) }
+                }.getOrNull() },
+                o.optString("collectionMan")
+            )
+        }.getOrNull()
     }
 }.getOrDefault(emptyList())
