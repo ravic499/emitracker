@@ -29,6 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
+import androidx.room.Room
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
@@ -68,7 +74,36 @@ class MainActivity : ComponentActivity() {
 fun EmiApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("emi_tracker", 0) }
-    var accounts by remember { mutableStateOf(loadAccounts(prefs.getString("accounts", "[]") ?: "[]")) }
+    val database = remember { Room.databaseBuilder(context.applicationContext, EmiDatabase::class.java, "emi_tracker.db").build() }
+    val scope = rememberCoroutineScope()
+    val writeMutex = remember { Mutex() }
+    var accounts by remember { mutableStateOf(emptyList<Account>()) }
+    var dataReady by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                val dao = database.accountDao()
+                var rows = dao.getAll()
+                if (rows.isEmpty() && !prefs.getBoolean("room_migrated", false)) {
+                    val legacy = loadAccounts(prefs.getString("accounts", "[]") ?: "[]")
+                    if (legacy.isNotEmpty()) {
+                        dao.upsertAll(legacy.map { AccountEntity(it.id, encodeAccounts(listOf(it)).toString()) })
+                    }
+                    prefs.edit().putBoolean("room_migrated", true).apply()
+                    rows = dao.getAll()
+                } else if (rows.isNotEmpty()) {
+                    prefs.edit().putBoolean("room_migrated", true).apply()
+                }
+                rows.mapNotNull { loadAccounts(it.payload).firstOrNull() }
+            }
+            accounts = loaded
+            dataReady = true
+        } catch (error: Exception) {
+            loadError = error.message ?: "Could not open the local database."
+        }
+    }
     var showAdd by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var showPayment by remember { mutableStateOf(false) }
@@ -107,8 +142,29 @@ fun EmiApp() {
         }
     }
     fun persist(updated: List<Account>) {
+        val previous = accounts
         accounts = updated
-        prefs.edit().putString("accounts", encodeAccounts(updated).toString()).apply()
+        scope.launch {
+            writeMutex.withLock {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val oldById = previous.associateBy { it.id }
+                        val newById = updated.associateBy { it.id }
+                        val changed = updated.filter { oldById[it.id] != it }
+                        if (changed.isNotEmpty()) {
+                            database.accountDao().upsertAll(changed.map {
+                                AccountEntity(it.id, encodeAccounts(listOf(it)).toString())
+                            })
+                        }
+                        val removed = previous.map { it.id }.filterNot { newById.containsKey(it) }
+                        if (removed.isNotEmpty()) database.accountDao().deleteByIds(removed)
+                    }
+                } catch (error: Exception) {
+                    accounts = previous
+                    Toast.makeText(context, "Could not save changes: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
     val current = accounts.firstOrNull { it.id == selected }
 
@@ -132,10 +188,15 @@ fun EmiApp() {
             )
         }
     ) { padding ->
-        if (current == null) {
-            Dashboard(Modifier.padding(padding), accounts, onSelect = { selected = it }, onAdd = { showAdd = true }, onExport = { exportCsv(context, accounts) })
-        } else {
-            AccountDetail(Modifier.padding(padding), current,
+        when {
+            loadError != null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text("Database error: ${loadError}", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(24.dp))
+            }
+            !dataReady -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            current == null -> Dashboard(Modifier.padding(padding), accounts, onSelect = { selected = it }, onAdd = { showAdd = true }, onExport = { exportCsv(context, accounts) })
+            else -> AccountDetail(Modifier.padding(padding), current,
                 onPayment = { showPayment = true },
                 onUpdate = { updated -> persist(accounts.map { if (it.id == updated.id) updated else it }) })
         }
