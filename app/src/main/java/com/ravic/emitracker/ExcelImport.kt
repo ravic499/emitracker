@@ -144,14 +144,23 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         val purchase = parseAmount(c(7))
         val down = parseAmount(c(8))
         val rate = parseAmount(c(9))
-        val months = c(10).toIntOrNull()
+        val monthsText = c(10)
+        val months = monthsText.toIntOrNull() ?: monthsText.toDoubleOrNull()?.takeIf { it.isFinite() && it % 1.0 == 0.0 }?.toInt()
         val firstDue = excelDate(c(11)) ?: purchaseDate?.plusMonths(1)
         val staff = c(12)
         val notes = c(13)
-        if (name.isBlank() || mobile.isBlank() || product.isBlank() || purchaseDate == null ||
-            purchase == null || purchase <= 0 || down == null || down < 0 || down >= purchase ||
-            rate == null || rate < 0 || months == null || months !in 1..60 || firstDue == null) {
-            skipped.add("Customers row $rowNo ($accountId): missing or invalid required details. Check name, mobile, product, purchase date/amount, down payment (enter 0 if none), interest rate and tenure.")
+        val invalidFields = mutableListOf<String>()
+        if (name.isBlank()) invalidFields.add("customer name")
+        if (mobile.isBlank()) invalidFields.add("mobile")
+        if (product.isBlank()) invalidFields.add("product")
+        if (purchaseDate == null) invalidFields.add("purchase date")
+        if (purchase == null || purchase <= 0) invalidFields.add("purchase amount")
+        if (down == null || down < 0 || (purchase != null && down >= purchase)) invalidFields.add("down payment")
+        if (rate == null || rate < 0) invalidFields.add("monthly interest rate")
+        if (months == null || months !in 1..60) invalidFields.add("tenure (must be a whole number from 1 to 60)")
+        if (firstDue == null) invalidFields.add("first EMI due date")
+        if (invalidFields.isNotEmpty()) {
+            skipped.add("Customers row $rowNo ($accountId): invalid/missing " + invalidFields.joinToString(", ") + ".")
             return@forEachIndexed
         }
         val principal = purchase - down
