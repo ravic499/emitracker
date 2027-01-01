@@ -175,7 +175,7 @@ fun EmiApp() {
                 navigationIcon = { if (current != null) IconButton(onClick = { selected = null }) { Icon(Icons.Default.ArrowBack, "Back") } },
                 actions = {
                     if (current == null) {
-                        IconButton(onClick = { exportCsv(context, accounts) }) { Icon(Icons.Default.Download, "Export CSV") }
+                        IconButton(onClick = { exportExcel(context, accounts) }) { Icon(Icons.Default.Download, "Export CSV") }
                         TextButton(onClick = { backupLauncher.launch("emi_tracker_backup_${LocalDate.now()}.json") }) { Text("Backup") }
                         TextButton(onClick = { restoreLauncher.launch(arrayOf("application/json", "text/json", "application/octet-stream")) }) { Text("Restore") }
                         IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add customer") }
@@ -195,7 +195,7 @@ fun EmiApp() {
             !dataReady -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            current == null -> Dashboard(Modifier.padding(padding), accounts, onSelect = { selected = it }, onAdd = { showAdd = true }, onExport = { exportCsv(context, accounts) })
+            current == null -> Dashboard(Modifier.padding(padding), accounts, onSelect = { selected = it }, onAdd = { showAdd = true }, onExport = { exportExcel(context, accounts) })
             else -> AccountDetail(Modifier.padding(padding), current,
                 onPayment = { showPayment = true },
                 onUpdate = { updated -> persist(accounts.map { if (it.id == updated.id) updated else it }) })
