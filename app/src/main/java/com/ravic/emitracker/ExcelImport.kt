@@ -163,20 +163,26 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
             skipped.add("Customers row $rowNo ($accountId): invalid/missing " + invalidFields.joinToString(", ") + ".")
             return@forEachIndexed
         }
-        val principal = purchase - down
-        val interest = principal * rate / 100.0 * months
+        val validPurchaseDate = purchaseDate ?: return@forEachIndexed
+        val validPurchase = purchase ?: return@forEachIndexed
+        val validDown = down ?: return@forEachIndexed
+        val validRate = rate ?: return@forEachIndexed
+        val validMonths = months ?: return@forEachIndexed
+        val validFirstDue = firstDue ?: return@forEachIndexed
+        val principal = validPurchase - validDown
+        val interest = principal * validRate / 100.0 * validMonths
         val total = principal + interest
-        val emi = total / months
-        val firstMonth = YearMonth.from(firstDue)
-        val schedule = (0 until months).map { n ->
+        val emi = total / validMonths
+        val firstMonth = YearMonth.from(validFirstDue)
+        val schedule = (0 until validMonths).map { n ->
             val month = firstMonth.plusMonths(n.toLong())
-            val day = minOf(firstDue.dayOfMonth, month.lengthOfMonth())
-            Installment(month.atDay(day).toString(), if (n == months - 1) total - emi * (months - 1) else emi)
+            val day = minOf(validFirstDue.dayOfMonth, month.lengthOfMonth())
+            Installment(month.atDay(day).toString(), if (n == validMonths - 1) total - emi * (validMonths - 1) else emi)
         }
         customers[key] = Account(
             id = java.util.UUID.randomUUID().toString(), name = name, mobile = mobile, address = address,
-            product = product, purchaseDate = purchaseDate.toString(), purchase = purchase, down = down,
-            principal = principal, rate = rate, months = months, installments = schedule,
+            product = product, purchaseDate = validPurchaseDate.toString(), purchase = validPurchase, down = validDown,
+            principal = principal, rate = validRate, months = validMonths, installments = schedule,
             collectionMan = staff, accountId = accountId, notes = notes
         )
     }
