@@ -139,6 +139,7 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         val months = c(10).toIntOrNull()
         val firstDue = excelDate(c(11)) ?: purchaseDate?.plusMonths(1)
         val staff = c(12)
+        val notes = c(13)
         if (name.isBlank() || mobile.isBlank() || product.isBlank() || purchaseDate == null ||
             purchase == null || purchase <= 0 || down < 0 || down >= purchase ||
             rate < 0 || months == null || months !in 1..60 || firstDue == null) {
@@ -159,7 +160,7 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
             id = java.util.UUID.randomUUID().toString(), name = name, mobile = mobile, address = address,
             product = product, purchaseDate = purchaseDate.toString(), purchase = purchase, down = down,
             principal = principal, rate = rate, months = months, installments = schedule,
-            collectionMan = staff, accountId = accountId
+            collectionMan = staff, accountId = accountId, notes = notes
         )
     }
 
