@@ -11,7 +11,7 @@ private data class ExcelCell(val value: String, val numeric: Boolean = false)
 
 fun exportExcel(context: Context, accounts: List<Account>) {
     val customerRows = mutableListOf(
-        listOf("Showroom Account ID","App Internal ID","Customer Name","Mobile","Address","Collection Staff","Product","Purchase Date","Purchase Amount","Down Payment","Principal","Interest Rate (%)","Tenure (Months)","Total Payable","Collected","Outstanding","Overdue","Status")
+        listOf("Showroom Account ID","App Internal ID","Customer Name","Mobile","Address","Collection Staff","Product","Purchase Date","Purchase Amount","Down Payment","Principal","Interest Rate (%)","Tenure (Months)","Total Payable","Collected","Outstanding","Overdue","Status","Notes")
     )
     val installmentRows = mutableListOf(
         listOf("Showroom Account ID","Customer Name","Installment No.","Due Date","Installment Amount","Paid","Balance","Status")
@@ -22,7 +22,7 @@ fun exportExcel(context: Context, accounts: List<Account>) {
     accounts.forEach { a ->
         customerRows.add(listOf(a.accountId,a.id,a.name,a.mobile,a.address,a.collectionMan,a.product,a.purchaseDate,
             a.purchase.toString(),a.down.toString(),a.principal.toString(),a.rate.toString(),a.months.toString(),
-            a.totalDue.toString(),a.totalPaid.toString(),a.outstanding.toString(),a.overdue.toString(),a.status))
+            a.totalDue.toString(),a.totalPaid.toString(),a.outstanding.toString(),a.overdue.toString(),a.status,a.notes))
         a.installments.forEachIndexed { index, item ->
             installmentRows.add(listOf(a.accountId,a.name,(index+1).toString(),item.due,item.amount.toString(),
                 item.paid.toString(),item.balance.toString(),if (item.balance <= .009) "PAID" else if (runCatching { java.time.LocalDate.parse(item.due).isBefore(java.time.LocalDate.now()) }.getOrDefault(false)) "OVERDUE" else "PENDING"))
