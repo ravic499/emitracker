@@ -52,7 +52,7 @@ data class Account(
     val id: String, val name: String, val mobile: String, val address: String,
     val product: String, val purchaseDate: String, val purchase: Double, val down: Double,
     val principal: Double, val rate: Double, val months: Int,
-    val installments: List<Installment>, val payments: List<Payment> = emptyList(), val collectionMan: String = "", val accountId: String = ""
+    val installments: List<Installment>, val payments: List<Payment> = emptyList(), val collectionMan: String = "", val accountId: String = "", val notes: String = ""
 ) {
     val totalDue get() = installments.sumOf { it.amount }
     val totalPaid get() = payments.sumOf { it.amount }
@@ -678,7 +678,7 @@ fun encodeAccounts(accounts: List<Account>): JSONArray = JSONArray().apply {
     accounts.forEach { a ->
         put(JSONObject().apply {
             put("id",a.id); put("accountId",a.accountId); put("name",a.name); put("mobile",a.mobile); put("address",a.address); put("product",a.product)
-            put("purchaseDate",a.purchaseDate); put("purchase",a.purchase); put("down",a.down); put("principal",a.principal); put("rate",a.rate); put("months",a.months); put("collectionMan",a.collectionMan)
+            put("purchaseDate",a.purchaseDate); put("purchase",a.purchase); put("down",a.down); put("principal",a.principal); put("rate",a.rate); put("months",a.months); put("collectionMan",a.collectionMan); put("notes",a.notes)
             put("installments", JSONArray().apply { a.installments.forEach { put(JSONObject().put("due",it.due).put("amount",it.amount).put("paid",it.paid)) } })
             put("payments", JSONArray().apply { a.payments.forEach { put(JSONObject().put("date",it.date).put("amount",it.amount).put("note",it.note).put("installmentIndex",it.installmentIndex ?: -1)) } })
         })
@@ -709,7 +709,7 @@ fun loadAccounts(raw: String): List<Account> = runCatching {
                 (0 until payments.length()).mapNotNull { j -> runCatching {
                     payments.getJSONObject(j).let { Payment(it.optString("date"), it.optDouble("amount", 0.0), it.optString("note"), it.optInt("installmentIndex", -1).takeIf { idx -> idx >= 0 }) }
                 }.getOrNull() },
-                o.optString("collectionMan"), o.optString("accountId")
+                o.optString("collectionMan"), o.optString("accountId"), o.optString("notes")
             )
         }.getOrNull()
     }
