@@ -110,6 +110,7 @@ fun EmiApp() {
     var showEdit by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<List<Account>?>(null) }
+    var pendingExcelImport by remember { mutableStateOf<ExcelImportPreview?>(null) }
 
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
@@ -139,6 +140,18 @@ fun EmiApp() {
                 require(restored.size == array.length()) { "The backup contains invalid customer data." }
                 pendingRestore = restored
             }.onFailure { Toast.makeText(context, "Restore failed: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+    val importExcelLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val preview = withContext(Dispatchers.IO) { parseExcelImport(context, uri, accounts) }
+                    pendingExcelImport = preview
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Excel import failed: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     fun persist(updated: List<Account>) {
@@ -175,7 +188,8 @@ fun EmiApp() {
                 navigationIcon = { if (current != null) IconButton(onClick = { selected = null }) { Icon(Icons.Default.ArrowBack, "Back") } },
                 actions = {
                     if (current == null) {
-                        IconButton(onClick = { exportExcel(context, accounts) }) { Icon(Icons.Default.Download, "Export CSV") }
+                        TextButton(onClick = { importExcelLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) }) { Text("Import") }
+                        IconButton(onClick = { exportExcel(context, accounts) }) { Icon(Icons.Default.Download, "Export Excel") }
                         TextButton(onClick = { backupLauncher.launch("emi_tracker_backup_${LocalDate.now()}.json") }) { Text("Backup") }
                         TextButton(onClick = { restoreLauncher.launch(arrayOf("application/json", "text/json", "application/octet-stream")) }) { Text("Restore") }
                         IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, "Add customer") }
@@ -223,6 +237,39 @@ fun EmiApp() {
         },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
     )
+    if (pendingExcelImport != null) {
+        val preview = pendingExcelImport!!
+        AlertDialog(
+            onDismissRequest = { pendingExcelImport = null },
+            title = { Text("Review Excel import") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${preview.accounts.size} new customer accounts are ready to import.", fontWeight = FontWeight.Bold)
+                    Text("Existing accounts will remain unchanged. Duplicate Account IDs and invalid rows are skipped.")
+                    Text("Payments found: ${preview.accounts.sumOf { it.payments.size }}")
+                    if (preview.warnings.isNotEmpty()) {
+                        Text("Warnings", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                        preview.warnings.take(5).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (preview.skipped.isNotEmpty()) {
+                        Text("${preview.skipped.size} rows skipped", fontWeight = FontWeight.Bold)
+                        preview.skipped.take(8).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                        if (preview.skipped.size > 8) Text("And ${preview.skipped.size - 8} more skipped rows.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("Create a fresh JSON backup before confirming. Import cannot replace existing accounts, but you should still keep a backup.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val added = preview.accounts
+                    persist(accounts + added)
+                    pendingExcelImport = null
+                    Toast.makeText(context, "${added.size} customer accounts imported.", Toast.LENGTH_LONG).show()
+                }) { Text("Import ${preview.accounts.size} accounts") }
+            },
+            dismissButton = { TextButton(onClick = { pendingExcelImport = null }) { Text("Cancel") } }
+        )
+    }
     if (pendingRestore != null) {
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
