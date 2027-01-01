@@ -244,7 +244,7 @@ fun EmiApp() {
             title = { Text("Review Excel import") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${preview.accounts.size} new customer accounts are ready to import.", fontWeight = FontWeight.Bold)
+                    Text(if (preview.accounts.isEmpty()) "No customer accounts passed validation. See the skipped-row reasons below." else "${preview.accounts.size} new customer accounts are ready to import.", fontWeight = FontWeight.Bold)
                     Text("Existing accounts will remain unchanged. Duplicate Account IDs and invalid rows are skipped.")
                     Text("Payments found: ${preview.accounts.sumOf { it.payments.size }}")
                     if (preview.warnings.isNotEmpty()) {
@@ -265,7 +265,7 @@ fun EmiApp() {
                     persist(accounts + added)
                     pendingExcelImport = null
                     Toast.makeText(context, "${added.size} customer accounts imported.", Toast.LENGTH_LONG).show()
-                }) { Text("Import ${preview.accounts.size} accounts") }
+                }, enabled = preview.accounts.isNotEmpty()) { Text("Import ${preview.accounts.size} accounts") }
             },
             dismissButton = { TextButton(onClick = { pendingExcelImport = null }) { Text("Cancel") } }
         )
