@@ -134,16 +134,16 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         val product = c(5)
         val purchaseDate = excelDate(c(6))
         val purchase = c(7).toDoubleOrNull()
-        val down = c(8).toDoubleOrNull() ?: 0.0
-        val rate = c(9).toDoubleOrNull() ?: 2.0
+        val down = c(8).toDoubleOrNull()
+        val rate = c(9).toDoubleOrNull()
         val months = c(10).toIntOrNull()
         val firstDue = excelDate(c(11)) ?: purchaseDate?.plusMonths(1)
         val staff = c(12)
         val notes = c(13)
         if (name.isBlank() || mobile.isBlank() || product.isBlank() || purchaseDate == null ||
-            purchase == null || purchase <= 0 || down < 0 || down >= purchase ||
-            rate < 0 || months == null || months !in 1..60 || firstDue == null) {
-            skipped.add("Customers row $rowNo ($accountId): missing or invalid required details. Check name, mobile, product, purchase date/amount, down payment, rate and tenure.")
+            purchase == null || purchase <= 0 || down == null || down < 0 || down >= purchase ||
+            rate == null || rate < 0 || months == null || months !in 1..60 || firstDue == null) {
+            skipped.add("Customers row $rowNo ($accountId): missing or invalid required details. Check name, mobile, product, purchase date/amount, down payment (enter 0 if none), interest rate and tenure.")
             return@forEachIndexed
         }
         val principal = purchase - down
