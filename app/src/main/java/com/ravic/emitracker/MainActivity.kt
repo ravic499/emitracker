@@ -96,7 +96,7 @@ fun EmiApp() {
                 } else if (rows.isNotEmpty()) {
                     prefs.edit().putBoolean("room_migrated", true).apply()
                 }
-                rows.mapNotNull { loadAccounts(JSONArray().put(JSONObject(it.payload)).toString()).firstOrNull() }
+                rows.mapNotNull { loadAccounts(it.payload).firstOrNull() }
             }
             accounts = loaded
             dataReady = true
