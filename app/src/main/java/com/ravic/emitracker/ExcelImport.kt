@@ -199,6 +199,5 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         if (paid > account.totalDue + 0.009) warnings.add("Account ${account.accountId}: imported payments exceed scheduled total by ₹%.2f.".format(paid - account.totalDue))
         rebuildAccountLedger(account.copy(payments = payments))
     }
-    require(imported.isNotEmpty()) { "No new customer rows could be imported. Check the template and duplicate Account IDs." }
     return ExcelImportPreview(imported, skipped, warnings)
 }
