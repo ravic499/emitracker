@@ -132,13 +132,13 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         val mobile = c(3)
         val address = c(4)
         val product = c(5)
-        val purchaseDate = excelDate(c(7))
-        val purchase = c(8).toDoubleOrNull()
-        val down = c(9).toDoubleOrNull() ?: 0.0
-        val rate = c(10).toDoubleOrNull() ?: 2.0
-        val months = c(11).toIntOrNull()
-        val firstDue = excelDate(c(12)) ?: purchaseDate?.plusMonths(1)
-        val staff = c(13)
+        val purchaseDate = excelDate(c(6))
+        val purchase = c(7).toDoubleOrNull()
+        val down = c(8).toDoubleOrNull() ?: 0.0
+        val rate = c(9).toDoubleOrNull() ?: 2.0
+        val months = c(10).toIntOrNull()
+        val firstDue = excelDate(c(11)) ?: purchaseDate?.plusMonths(1)
+        val staff = c(12)
         if (name.isBlank() || mobile.isBlank() || product.isBlank() || purchaseDate == null ||
             purchase == null || purchase <= 0 || down < 0 || down >= purchase ||
             rate < 0 || months == null || months !in 1..60 || firstDue == null) {
