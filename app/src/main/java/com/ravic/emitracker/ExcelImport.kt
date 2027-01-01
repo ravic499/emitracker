@@ -61,6 +61,14 @@ private fun readXmlRows(xml: String, shared: List<String>): List<List<String>> {
     return rows
 }
 
+private fun parseAmount(value: String): Double? {
+    val cleaned = value.trim()
+        .replace(",", "")
+        .replace("₹", "")
+        .replace(" ", "")
+    return cleaned.toDoubleOrNull()
+}
+
 private fun excelDate(value: String): LocalDate? {
     val v = value.trim()
     if (v.isBlank()) return null
@@ -133,9 +141,9 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         val address = c(4)
         val product = c(5)
         val purchaseDate = excelDate(c(6))
-        val purchase = c(7).toDoubleOrNull()
-        val down = c(8).toDoubleOrNull()
-        val rate = c(9).toDoubleOrNull()
+        val purchase = parseAmount(c(7))
+        val down = parseAmount(c(8))
+        val rate = parseAmount(c(9))
         val months = c(10).toIntOrNull()
         val firstDue = excelDate(c(11)) ?: purchaseDate?.plusMonths(1)
         val staff = c(12)
@@ -176,7 +184,7 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
             return@forEachIndexed
         }
         val date = excelDate(c(2))
-        val amount = c(3).toDoubleOrNull()
+        val amount = parseAmount(c(3))
         if (date == null || amount == null || amount <= 0) {
             skipped.add("Payments row $rowNo ($id): invalid or missing payment date/amount.")
             return@forEachIndexed
