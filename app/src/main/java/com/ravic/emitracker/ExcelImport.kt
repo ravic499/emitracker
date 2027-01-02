@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.time.LocalDate
+import java.math.BigDecimal
 import java.time.YearMonth
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -70,6 +71,18 @@ private fun readXmlRows(xml: String, shared: List<String>): List<List<String>> {
 
 private fun parseAmount(value: String): Double? = value.trim()
     .replace(",", "").replace("₹", "").replace(" ", "").toDoubleOrNull()
+
+// Phone numbers are identifiers, not quantities. Expand Excel scientific notation
+// and remove an unnecessary trailing .0 without losing any digits.
+private fun normalizeMobile(value: String): String {
+    val raw = value.trim()
+    if (raw.isBlank()) return ""
+    return runCatching {
+        BigDecimal(raw.replace(",", ""))
+            .stripTrailingZeros()
+            .toPlainString()
+    }.getOrDefault(raw)
+}
 
 private fun excelDate(value: String): LocalDate? {
     val v = value.trim()
@@ -149,7 +162,7 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
             return@forEachIndexed
         }
         val name = c(3)
-        val mobile = c(4)
+        val mobile = normalizeMobile(c(4))
         val address = c(5)
         val staff = c(6)
         val product = c(7)
