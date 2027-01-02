@@ -6,9 +6,16 @@ import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.UUID
 import java.util.zip.ZipInputStream
 
-data class ExcelImportPreview(val accounts: List<Account>, val skipped: List<String>, val warnings: List<String>)
+data class ExcelImportPreview(
+    val accounts: List<Account>,
+    val skipped: List<String>,
+    val warnings: List<String>,
+    val newCount: Int,
+    val updatedCount: Int
+)
 
 private fun colIndex(reference: String): Int {
     var result = 0
@@ -61,13 +68,8 @@ private fun readXmlRows(xml: String, shared: List<String>): List<List<String>> {
     return rows
 }
 
-private fun parseAmount(value: String): Double? {
-    val cleaned = value.trim()
-        .replace(",", "")
-        .replace("₹", "")
-        .replace(" ", "")
-    return cleaned.toDoubleOrNull()
-}
+private fun parseAmount(value: String): Double? = value.trim()
+    .replace(",", "").replace("₹", "").replace(" ", "").toDoubleOrNull()
 
 private fun excelDate(value: String): LocalDate? {
     val v = value.trim()
@@ -75,6 +77,16 @@ private fun excelDate(value: String): LocalDate? {
     parseUserDate(v)?.let { return it }
     val serial = v.toDoubleOrNull() ?: return null
     return runCatching { LocalDate.of(1899, 12, 30).plusDays(serial.toLong()) }.getOrNull()
+}
+
+private fun buildDefaultSchedule(firstDue: LocalDate, months: Int, total: Double): List<Installment> {
+    val emi = total / months
+    val firstMonth = YearMonth.from(firstDue)
+    return (0 until months).map { n ->
+        val month = firstMonth.plusMonths(n.toLong())
+        val day = minOf(firstDue.dayOfMonth, month.lengthOfMonth())
+        Installment(month.atDay(day).toString(), if (n == months - 1) total - emi * (months - 1) else emi)
+    }
 }
 
 fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): ExcelImportPreview {
@@ -86,8 +98,8 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
             zip.closeEntry()
         }
     }
-    require(entries.containsKey("xl/worksheets/sheet1.xml") && entries.containsKey("xl/worksheets/sheet2.xml")) {
-        "This does not look like the EMI Tracker import template. Please use the provided Excel template."
+    require((1..4).all { entries.containsKey("xl/worksheets/sheet$it.xml") }) {
+        "Please import the 4-sheet EMI Tracker Excel export (Customers, Installments, Payments and Summary)."
     }
     val sharedXml = entries["xl/sharedStrings.xml"]
     val shared = if (sharedXml != null) {
@@ -107,84 +119,102 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
     } else emptyList()
 
     val customerRows = readXmlRows(entries.getValue("xl/worksheets/sheet1.xml"), shared)
-    val paymentRows = readXmlRows(entries.getValue("xl/worksheets/sheet2.xml"), shared)
-    require(customerRows.isNotEmpty() && customerRows.first().firstOrNull()?.contains("Account ID", true) == true) {
-        "Customers sheet headers do not match the EMI Tracker import template."
-    }
-    require(paymentRows.isNotEmpty() && paymentRows.first().firstOrNull()?.contains("Account ID", true) == true) {
-        "Payments sheet headers do not match the EMI Tracker import template."
+    val installmentRows = readXmlRows(entries.getValue("xl/worksheets/sheet2.xml"), shared)
+    val paymentRows = readXmlRows(entries.getValue("xl/worksheets/sheet3.xml"), shared)
+    require(customerRows.firstOrNull()?.getOrNull(0)?.contains("Showroom Account ID", true) == true &&
+        installmentRows.firstOrNull()?.getOrNull(0)?.contains("Showroom Account ID", true) == true &&
+        paymentRows.firstOrNull()?.getOrNull(0)?.contains("Showroom Account ID", true) == true) {
+        "Sheet headers do not match the EMI Tracker export format."
     }
 
     val skipped = mutableListOf<String>()
     val warnings = mutableListOf<String>()
-    val existingIds = existing.map { it.accountId.trim().lowercase() }.filter { it.isNotBlank() }.toMutableSet()
-    val seenIds = mutableSetOf<String>()
-    val customers = linkedMapOf<String, Account>()
+    val existingByKey = existing.filter { it.accountId.isNotBlank() }.associateBy { it.accountId.trim().lowercase() }
+    val seen = mutableSetOf<String>()
+    val importedBase = linkedMapOf<String, Account>()
+    var newCount = 0
+    var updatedCount = 0
 
     customerRows.drop(1).forEachIndexed { index, cells ->
         val rowNo = index + 2
         fun c(i: Int) = cells.getOrNull(i - 1)?.trim().orEmpty()
         val accountId = c(1)
         if (accountId.isBlank()) {
-            if (cells.any { it.isNotBlank() }) skipped.add("Customers row $rowNo: Account ID is blank.")
+            if (cells.any { it.isNotBlank() }) skipped.add("Customers row $rowNo: Showroom Account ID is blank.")
             return@forEachIndexed
         }
         val key = accountId.lowercase()
-        if (key in existingIds || key in seenIds) {
-            skipped.add("Customers row $rowNo: duplicate Account ID '$accountId' (already in app or repeated in this file).")
-            seenIds.add(key)
+        if (!seen.add(key)) {
+            skipped.add("Customers row $rowNo ($accountId): repeated Account ID in workbook.")
             return@forEachIndexed
         }
-        seenIds.add(key)
-        val name = c(2)
-        val mobile = c(3)
-        val address = c(4)
-        val product = c(5)
-        val purchaseDate = excelDate(c(6))
-        val purchase = parseAmount(c(7))
-        val down = parseAmount(c(8))
-        val rate = parseAmount(c(9))
-        val monthsText = c(10)
+        val name = c(3)
+        val mobile = c(4)
+        val address = c(5)
+        val staff = c(6)
+        val product = c(7)
+        val purchaseDate = excelDate(c(8))
+        val purchase = parseAmount(c(9))
+        val down = parseAmount(c(10))
+        val rate = parseAmount(c(12))
+        val monthsText = c(13)
         val months = monthsText.toIntOrNull() ?: monthsText.toDoubleOrNull()?.takeIf { it.isFinite() && it % 1.0 == 0.0 }?.toInt()
-        val firstDue = excelDate(c(11)) ?: purchaseDate?.plusMonths(1)
-        val staff = c(12)
-        val notes = c(13)
-        val invalidFields = mutableListOf<String>()
-        if (name.isBlank()) invalidFields.add("customer name")
-        if (mobile.isBlank()) invalidFields.add("mobile")
-        if (product.isBlank()) invalidFields.add("product")
-        if (purchaseDate == null) invalidFields.add("purchase date")
-        if (purchase == null || purchase <= 0) invalidFields.add("purchase amount")
-        if (down == null || down < 0 || (purchase != null && down >= purchase)) invalidFields.add("down payment")
-        if (rate == null || rate < 0) invalidFields.add("monthly interest rate")
-        if (months == null || months !in 1..60) invalidFields.add("tenure (must be a whole number from 1 to 60)")
-        if (firstDue == null) invalidFields.add("first EMI due date")
-        if (invalidFields.isNotEmpty()) {
-            skipped.add("Customers row $rowNo ($accountId): invalid/missing " + invalidFields.joinToString(", ") + ".")
+        val notes = c(19)
+        val invalid = mutableListOf<String>()
+        if (name.isBlank()) invalid.add("customer name")
+        if (mobile.isBlank()) invalid.add("mobile")
+        if (product.isBlank()) invalid.add("product")
+        if (purchaseDate == null) invalid.add("purchase date")
+        if (purchase == null || purchase <= 0) invalid.add("purchase amount")
+        if (down == null || down < 0 || (purchase != null && down >= purchase)) invalid.add("down payment")
+        if (rate == null || rate < 0) invalid.add("interest rate")
+        if (months == null || months !in 1..60) invalid.add("tenure")
+        if (invalid.isNotEmpty()) {
+            skipped.add("Customers row $rowNo ($accountId): invalid/missing " + invalid.joinToString(", ") + ".")
             return@forEachIndexed
         }
-        val validPurchaseDate = purchaseDate ?: return@forEachIndexed
+        val old = existingByKey[key]
         val validPurchase = purchase ?: return@forEachIndexed
         val validDown = down ?: return@forEachIndexed
         val validRate = rate ?: return@forEachIndexed
         val validMonths = months ?: return@forEachIndexed
-        val validFirstDue = firstDue ?: return@forEachIndexed
+        val validDate = purchaseDate ?: return@forEachIndexed
         val principal = validPurchase - validDown
-        val interest = principal * validRate / 100.0 * validMonths
-        val total = principal + interest
-        val emi = total / validMonths
-        val firstMonth = YearMonth.from(validFirstDue)
-        val schedule = (0 until validMonths).map { n ->
-            val month = firstMonth.plusMonths(n.toLong())
-            val day = minOf(validFirstDue.dayOfMonth, month.lengthOfMonth())
-            Installment(month.atDay(day).toString(), if (n == validMonths - 1) total - emi * (validMonths - 1) else emi)
-        }
-        customers[key] = Account(
-            id = java.util.UUID.randomUUID().toString(), name = name, mobile = mobile, address = address,
-            product = product, purchaseDate = validPurchaseDate.toString(), purchase = validPurchase, down = validDown,
-            principal = principal, rate = validRate, months = validMonths, installments = schedule,
+        val total = principal + principal * validRate / 100.0 * validMonths
+        val defaultSchedule = buildDefaultSchedule(validDate.plusMonths(1), validMonths, total)
+        val internalId = c(2)
+        val id = old?.id ?: internalId.takeIf { candidate -> candidate.isNotBlank() && existing.none { it.id == candidate } } ?: UUID.randomUUID().toString()
+        if (old == null) newCount++ else updatedCount++
+        importedBase[key] = Account(
+            id = id, name = name, mobile = mobile, address = address, product = product,
+            purchaseDate = validDate.toString(), purchase = validPurchase, down = validDown,
+            principal = principal, rate = validRate, months = validMonths, installments = defaultSchedule,
             collectionMan = staff, accountId = accountId, notes = notes
         )
+    }
+
+    val schedules = mutableMapOf<String, MutableMap<Int, Installment>>()
+    installmentRows.drop(1).forEachIndexed { index, cells ->
+        val rowNo = index + 2
+        fun c(i: Int) = cells.getOrNull(i - 1)?.trim().orEmpty()
+        val id = c(1)
+        if (id.isBlank() && cells.none { it.isNotBlank() }) return@forEachIndexed
+        val key = id.lowercase()
+        if (key !in importedBase) {
+            skipped.add("Installments row $rowNo: Account ID '$id' is not present in the Customers sheet.")
+            return@forEachIndexed
+        }
+        val number = c(3).toIntOrNull()
+        val due = excelDate(c(4))
+        val amount = parseAmount(c(5))
+        if (number == null || number < 1 || due == null || amount == null || amount <= 0) {
+            skipped.add("Installments row $rowNo ($id): invalid installment number, due date or amount.")
+            return@forEachIndexed
+        }
+        val bucket = schedules.getOrPut(key) { mutableMapOf() }
+        if (bucket.containsKey(number)) {
+            skipped.add("Installments row $rowNo ($id): duplicate installment number $number.")
+        } else bucket[number] = Installment(due.toString(), amount)
     }
 
     val paymentsById = mutableMapOf<String, MutableList<Payment>>()
@@ -194,25 +224,40 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         val id = c(1)
         if (id.isBlank() && cells.none { it.isNotBlank() }) return@forEachIndexed
         val key = id.lowercase()
-        if (key !in customers) {
-            if (id.isNotBlank() || cells.any { it.isNotBlank() }) skipped.add("Payments row $rowNo: Account ID '$id' is not a newly imported customer; payment was not imported.")
+        if (key !in importedBase) {
+            skipped.add("Payments row $rowNo: Account ID '$id' is not present in the Customers sheet.")
             return@forEachIndexed
         }
-        val date = excelDate(c(2))
-        val amount = parseAmount(c(3))
-        if (date == null || amount == null || amount <= 0) {
-            skipped.add("Payments row $rowNo ($id): invalid or missing payment date/amount.")
+        val date = excelDate(c(4))
+        val amount = parseAmount(c(5))
+        val installmentNumber = c(7).takeIf { it.isNotBlank() }?.toIntOrNull()
+        if (date == null || amount == null || amount <= 0 || (c(7).isNotBlank() && (installmentNumber == null || installmentNumber < 1))) {
+            skipped.add("Payments row $rowNo ($id): invalid payment date, amount or installment index.")
             return@forEachIndexed
         }
-        val note = listOf(c(4), c(5)).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Imported payment" }
-        paymentsById.getOrPut(key) { mutableListOf() }.add(Payment(date.toString(), amount, note))
+        paymentsById.getOrPut(key) { mutableListOf() }.add(
+            Payment(date.toString(), amount, c(6), installmentNumber?.minus(1))
+        )
     }
 
-    val imported = customers.map { (key, account) ->
+    val result = importedBase.map { (key, base) ->
+        val scheduleMap = schedules[key]
+        val schedule = if (scheduleMap.isNullOrEmpty()) base.installments else {
+            val maxNo = scheduleMap.keys.maxOrNull() ?: 0
+            if (scheduleMap.size != maxNo || (1..maxNo).any { it !in scheduleMap }) {
+                warnings.add("Account ${base.accountId}: installment numbers have gaps; missing rows were not created.")
+            }
+            (1..maxNo).mapNotNull { scheduleMap[it] }
+        }
+        if (schedule.isEmpty()) {
+            skipped.add("Account ${base.accountId}: no valid installment schedule; account not imported.")
+            return@mapNotNull null
+        }
         val payments = paymentsById[key].orEmpty().sortedBy { it.date }
+        val scheduledTotal = schedule.sumOf { it.amount }
         val paid = payments.sumOf { it.amount }
-        if (paid > account.totalDue + 0.009) warnings.add("Account ${account.accountId}: imported payments exceed scheduled total by ₹%.2f.".format(paid - account.totalDue))
-        rebuildAccountLedger(account.copy(payments = payments))
+        if (paid > scheduledTotal + .009) warnings.add("Account ${base.accountId}: payments exceed the imported installment total by ₹%.2f.".format(paid - scheduledTotal))
+        rebuildAccountLedger(base.copy(installments = schedule, payments = payments))
     }
-    return ExcelImportPreview(imported, skipped, warnings)
+    return ExcelImportPreview(result, skipped, warnings, newCount, updatedCount)
 }
