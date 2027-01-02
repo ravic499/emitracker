@@ -240,7 +240,7 @@ fun parseExcelImport(context: Context, uri: Uri, existing: List<Account>): Excel
         )
     }
 
-    val result = importedBase.map { (key, base) ->
+    val result = importedBase.mapNotNull { (key, base) ->
         val scheduleMap = schedules[key]
         val schedule = if (scheduleMap.isNullOrEmpty()) base.installments else {
             val maxNo = scheduleMap.keys.maxOrNull() ?: 0
