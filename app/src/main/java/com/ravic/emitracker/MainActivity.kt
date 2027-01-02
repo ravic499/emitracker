@@ -244,9 +244,11 @@ fun EmiApp() {
             title = { Text("Review Excel import") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (preview.accounts.isEmpty()) "No customer accounts passed validation. See the skipped-row reasons below." else "${preview.accounts.size} new customer accounts are ready to import.", fontWeight = FontWeight.Bold)
-                    Text("Existing accounts will remain unchanged. Duplicate Account IDs and invalid rows are skipped.")
+                    Text(if (preview.accounts.isEmpty()) "No valid customer accounts found. See skipped rows below." else "${preview.newCount} new and ${preview.updatedCount} existing customer accounts ready.", fontWeight = FontWeight.Bold)
+                    Text("Customers, Installments and Payments sheets will be synced for accounts listed in this workbook. Accounts not listed remain unchanged.")
+                    Text("Payment records in the workbook replace the app's payment history for those listed accounts. Deleting a payment row in Excel deletes that receipt on import.")
                     Text("Payments found: ${preview.accounts.sumOf { it.payments.size }}")
+
                     if (preview.warnings.isNotEmpty()) {
                         Text("Warnings", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                         preview.warnings.take(5).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
@@ -261,11 +263,14 @@ fun EmiApp() {
             },
             confirmButton = {
                 Button(onClick = {
-                    val added = preview.accounts
-                    persist(accounts + added)
+                    val merged = accounts.map { current ->
+                        preview.accounts.firstOrNull { it.id == current.id } ?: current
+                    }.toMutableList()
+                    preview.accounts.filter { imported -> accounts.none { it.id == imported.id } }.forEach { merged.add(it) }
+                    persist(merged)
                     pendingExcelImport = null
-                    Toast.makeText(context, "${added.size} customer accounts imported.", Toast.LENGTH_LONG).show()
-                }, enabled = preview.accounts.isNotEmpty()) { Text("Import ${preview.accounts.size} accounts") }
+                    Toast.makeText(context, "Excel sync complete: ${preview.newCount} new, ${preview.updatedCount} updated.", Toast.LENGTH_LONG).show()
+                }, enabled = preview.accounts.isNotEmpty()) { Text("Sync ${preview.accounts.size} accounts") }
             },
             dismissButton = { TextButton(onClick = { pendingExcelImport = null }) { Text("Cancel") } }
         )
