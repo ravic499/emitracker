@@ -1,6 +1,7 @@
 package com.ravic.emitracker
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -392,6 +393,7 @@ fun StatusPill(text: String) {
 
 @Composable
 fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit, onUpdate: (Account) -> Unit) {
+    val context = LocalContext.current
     var editingPaymentIndex by remember(account.id) { mutableStateOf<Int?>(null) }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -405,6 +407,22 @@ fun AccountDetail(modifier: Modifier, account: Account, onPayment: () -> Unit, o
         Spacer(Modifier.height(12.dp))
         Button(onClick = onPayment, modifier = Modifier.fillMaxWidth(), enabled = account.outstanding > .009) {
             Icon(Icons.Default.Add, null); Text(" Record payment")
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                val number = account.mobile.trim()
+                if (number.count { it.isDigit() } < 5) {
+                    Toast.makeText(context, "Customer mobile number is missing or invalid.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${number}"))
+                    runCatching { context.startActivity(dialIntent) }
+                        .onFailure { Toast.makeText(context, "Could not open the phone dialler.", Toast.LENGTH_SHORT).show() }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Call customer · ${account.mobile}")
         }
         Spacer(Modifier.height(14.dp))
         Text("Account summary", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
